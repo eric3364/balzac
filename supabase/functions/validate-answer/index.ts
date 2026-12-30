@@ -52,6 +52,14 @@ Deno.serve(async (req) => {
     // Validate answer (case-insensitive, trimmed)
     const isCorrect = user_answer.toLowerCase().trim() === question.answer.toLowerCase().trim()
 
+    // Compte ouvert depuis une plateforme extérieure : la réponse vérifiée ici fait la note envoyée (docs/lti.md)
+    if (user.app_metadata?.lti) {
+      const { error: recordError } = await supabaseClient
+        .from('lti_answers')
+        .upsert({ user_id: user.id, question_id, is_correct: isCorrect, answered_at: new Date().toISOString() })
+      if (recordError) throw new Error(recordError.message)
+    }
+
     // Return validation result
     // Include the correct answer only when the answer is incorrect (for learning purposes)
     return new Response(

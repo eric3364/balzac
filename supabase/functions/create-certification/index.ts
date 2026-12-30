@@ -84,19 +84,27 @@ Deno.serve(async (req) => {
     };
     const levelName = levelNames[level] || "élémentaire";
 
-    const { data: correctAttempts } = await adminClient
-      .from("question_attempts")
-      .select("question_id")
-      .eq("user_id", user.id)
-      .eq("level", level)
-      .eq("is_correct", true);
+    // Compte ouvert depuis une plateforme extérieure : seules comptent les réponses vérifiées par validate-answer (docs/lti.md)
+    const { count: correctAttempts } = user.app_metadata?.lti
+      ? await adminClient
+          .from("lti_answers")
+          .select("question_id, questions!inner(level)", { count: "exact", head: true })
+          .eq("user_id", user.id)
+          .eq("is_correct", true)
+          .eq("questions.level", levelName)
+      : await adminClient
+          .from("question_attempts")
+          .select("question_id", { count: "exact", head: true })
+          .eq("user_id", user.id)
+          .eq("level", level)
+          .eq("is_correct", true);
 
     const { count: totalQuestions } = await adminClient
       .from("questions")
       .select("id", { count: "exact", head: true })
       .eq("level", levelName);
 
-    const correctCount = correctAttempts?.length || 0;
+    const correctCount = correctAttempts || 0;
     const totalCount = totalQuestions || 0;
 
     if (totalCount === 0) {

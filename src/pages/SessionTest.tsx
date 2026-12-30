@@ -428,6 +428,12 @@ const SessionTest = () => {
         }
       }
 
+      // Renvoyer l'avancement à la plateforme d'où vient l'apprenant ; un échec se rattrape à la prochaine ouverture
+      if (user.app_metadata?.lti) {
+        const { error: ltiError } = await supabase.functions.invoke('lti/results', { method: 'POST' });
+        if (ltiError) console.error("Avancement non renvoyé à la plateforme:", ltiError);
+      }
+
       // Mettre à jour les statistiques utilisateur
       await refetchStats();
 

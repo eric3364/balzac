@@ -11,6 +11,8 @@ import { Toaster as Sonner } from '@/components/ui/sonner';
 import Index from '@/pages/Index';
 import Auth from '@/pages/Auth';
 import AuthCallback from '@/pages/AuthCallback';
+import LtiLogin from '@/pages/LtiLogin';
+import LtiReturn from '@/pages/LtiReturn';
 import SetPassword from '@/pages/SetPassword';
 import { ForcePasswordChange } from '@/pages/ForcePasswordChange';
 import Dashboard from '@/pages/Dashboard';
@@ -42,6 +44,8 @@ function App() {
                 <Route path="/" element={<Index />} />
                 <Route path="/auth" element={<Auth />} />
                 <Route path="/auth/callback" element={<AuthCallback />} />
+                <Route path="/lti/connexion" element={<LtiLogin />} />
+                <Route path="/lti/retour" element={<LtiReturn />} />
                 <Route path="/set-password" element={<SetPassword />} />
                 <Route path="/force-password-change" element={<ForcePasswordChange />} />
                 <Route path="/dashboard" element={<Dashboard />} />

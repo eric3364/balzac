@@ -164,34 +164,17 @@ export const useSessionProgress = (level: number) => {
     }
   }, [user, level]);
 
-  const createCertification = useCallback(async (levelNumber: number, finalScore: number) => {
-    if (!user) return null;
-
-    try {
-      // Créer la certification
-      const { data: certification, error } = await supabase
-        .from('user_certifications')
-        .insert({
-          user_id: user.id,
-          level: levelNumber,
-          score: finalScore,
-          certified_at: new Date().toISOString()
-        })
-        .select()
-        .single();
-
-      if (error) {
-        console.error('Erreur lors de la création de la certification:', error);
-        return null;
-      }
-
-      console.log('🏆 Certification créée avec succès:', certification);
-      return certification;
-    } catch (error) {
+  const createCertification = useCallback(async (levelNumber: number) => {
+    // Le serveur recompte le score et délivre la certification : la base refuse qu'un navigateur le fasse
+    const { data, error } = await supabase.functions.invoke('create-certification', {
+      body: { level: levelNumber }
+    });
+    if (error) {
       console.error('Erreur lors de la création de la certification:', error);
       return null;
     }
-  }, [user]);
+    return data?.certification ?? null;
+  }, []);
 
   const updateProgress = useCallback(async (sessionNumber: number, isCompleted: boolean, sessionScore?: number) => {
     if (!user || !progress) return { levelCompleted: false, certification: null };
@@ -217,7 +200,7 @@ export const useSessionProgress = (level: number) => {
 
           // Créer la certification avec le score de la session de rattrapage
           if (sessionScore) {
-            certification = await createCertification(level, sessionScore);
+            certification = await createCertification(level);
           }
         } else {
           // Session régulière complétée avec numérotation simplifiée
@@ -245,7 +228,7 @@ export const useSessionProgress = (level: number) => {
 
               // Créer la certification avec le score de la dernière session
               if (sessionScore) {
-                certification = await createCertification(level, sessionScore);
+                certification = await createCertification(level);
               }
             }
           }

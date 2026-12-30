@@ -8,6 +8,9 @@
 # --------------------------------------------------
 RewriteEngine On
 
+# Réponse d'une plateforme LTI (docs/lti.md) : 307 garde le formulaire, que la fonction vérifie
+RewriteRule ^lti/arrivee$ https://rglaszkaqbagpbtursjf.supabase.co/functions/v1/lti/launch [R=307,L]
+
 # --------------------------------------------------
 # 2) NE JAMAIS réécrire les assets statiques
 #    (clé pour éviter les erreurs MIME JS)
