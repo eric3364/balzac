@@ -765,8 +765,7 @@ export default function Test() {
                   <div className="text-sm text-amber-800">
                     <p className="font-medium mb-2">⚠️ Important - Instructions pour les réponses</p>
                     <p>
-                      Attention vos réponses doivent être écrites parfaitement en respectant la casse et la ponctuation éventuelle. 
-                      Vous ne pouvez-pas répondre réponse 1, 2 ou 3 ou bien A, B, C. !
+                      Répondez par la lettre du bon choix, ou écrivez sa réponse complète, sans faute.
                     </p>
                   </div>
                 </div>
