@@ -8,6 +8,7 @@ import { createRemoteJWKSet, exportJWK, generateKeyPair, importJWK, type JWK, jw
  *   POST /lti/launch   la plateforme répond qui est là, dans un formulaire signé
  *   POST /lti/session  la page /lti/retour échange cette réponse contre une session
  *   POST /lti/results  renvoie à la plateforme l'avancement de la personne connectée
+ *   POST /lti/school   montre à l'équipe d'un établissement où en sont ses apprenants
  *   GET  /lti/keys     clés publiques de Balzac
  */
 
@@ -17,6 +18,10 @@ const SITE = Deno.env.get("LTI_SITE_URL") ?? "https://www.balzac.education";
 const LTI = "https://purl.imsglobal.org/spec/lti/claim";
 const AGS = "https://purl.imsglobal.org/spec/lti-ags";
 const SCORE = `${AGS}/scope/score`;
+const NRPS = "https://purl.imsglobal.org/spec/lti-nrps";
+const MEMBERS = `${NRPS}/scope/contextmembership.readonly`;
+/** L'équipe suit ses apprenants pendant ce temps après son arrivée : sa plateforme peut lui avoir retiré ce droit depuis. */
+const STAFF_HOURS = 12;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -103,20 +108,25 @@ async function launch(req: Request): Promise<Response> {
     return back({ erreur: "refusee" });
   }
 
-  const userId = await userOf(platform, claims);
+  const deployment = text(claims[`${LTI}/deployment_id`], 255);
+  if (!deployment) return back({ erreur: "refusee" });
+  const roles = claims[`${LTI}/roles`];
+  const staff = Array.isArray(roles) && roles.some((role) => typeof role === "string" && /membership#Administrator$/.test(role));
+  if (staff) await rememberSchool(platform, deployment, claims);
+  const userId = await userOf(platform, deployment, staff, claims);
   await openLevels(userId);
   const level = await levelOf(claims[`${LTI}/target_link_uri`]);
   await followLink(platform, userId, claims, level);
-  must(await db.from("lti_logins").update({ user_id: userId, destination: level ? `/session-progress?level=${level}` : "/dashboard" }).eq("state", state));
+  must(await db.from("lti_logins").update({ user_id: userId, destination: level ? `/session-progress?level=${level}` : staff ? "/etablissement" : "/dashboard" }).eq("state", state));
   return back({ state });
 }
 
 /** Compte de cette personne. Il n'a ni mot de passe ni vrai courriel : on n'y entre que par sa plateforme. */
-async function userOf(platform: Platform, claims: Record<string, unknown>): Promise<string> {
+async function userOf(platform: Platform, deployment: string, staff: boolean, claims: Record<string, unknown>): Promise<string> {
   const subject = text(claims.sub, 255);
   if (!subject) throw new Error("LTI : personne sans identifiant");
-  const find = async () =>
-    (must(await db.from("lti_identities").select("user_id").eq("platform_id", platform.id).eq("subject", subject).maybeSingle()) as { user_id: string } | null)?.user_id;
+  const key = { platform_id: platform.id, subject };
+  const find = async () => must(await db.from("lti_identities").select("user_id, deployment_id, staff_until").match(key).maybeSingle()) as { user_id: string | null; deployment_id: string; staff_until: string | null } | null;
 
   const name = text(claims.name, 200)?.trim() ?? "";
   const [first = "", ...rest] = name.split(/\s+/);
@@ -125,23 +135,41 @@ async function userOf(platform: Platform, claims: Record<string, unknown>): Prom
   const school = text((claims[`${LTI}/tool_platform`] as Record<string, unknown> | undefined)?.name, 200) ?? "";
   const metadata = { first_name: firstName || "Apprenant", last_name: lastName, full_name: name || "Apprenant", school };
 
-  const known = await find();
+  const roles = claims[`${LTI}/roles`];
+  const learner = Array.isArray(roles) && roles.some((role) => typeof role === "string" && /membership#Learner$/.test(role));
+  const before = await find();
+  if (before?.deployment_id && before.deployment_id !== deployment) throw new Error("LTI : personne d'un autre établissement");
+  must(await db.from("lti_identities").upsert({
+    ...key, deployment_id: deployment, ...(name && { name }), ...(!staff && learner && { listed: true }), staff_until: staff ? new Date(Date.now() + STAFF_HOURS * 3_600_000).toISOString() : null,
+  }));
+  const known = before?.user_id;
   if (known) {
     // Le nom a pu changer, ou n'être transmis que depuis peu.
     if (name || firstName) must(await db.from("users").update({ first_name: firstName, last_name: lastName, school }).eq("user_id", known));
+    if (staff !== (before.staff_until !== null)) {
+      const { error } = await db.auth.admin.updateUserById(known, { app_metadata: { lti_staff: staff } });
+      if (error) throw new Error(error.message);
+    }
     return known;
   }
   const { data, error } = await db.auth.admin.createUser({
-    email: `${crypto.randomUUID()}@lti.invalid`, email_confirm: true, user_metadata: metadata, app_metadata: { lti: true },
+    email: `${crypto.randomUUID()}@lti.invalid`, email_confirm: true, user_metadata: metadata, app_metadata: { lti: true, lti_staff: staff },
   });
   if (error || !data.user) throw new Error(error?.message ?? "compte non créé");
-  const { error: taken } = await db.from("lti_identities").insert({ platform_id: platform.id, subject, user_id: data.user.id });
-  if (!taken) return data.user.id;
+  const mine = must(await db.from("lti_identities").update({ user_id: data.user.id }).match(key).is("user_id", null).select("user_id").maybeSingle());
+  if (mine) return data.user.id;
   // Deux onglets ouverts ensemble : le premier compte est le bon.
   await db.auth.admin.deleteUser(data.user.id);
-  const other = await find();
-  if (!other) throw new Error(taken.message);
+  const other = (await find())?.user_id;
+  if (!other) throw new Error("compte non relié");
   return other;
+}
+
+async function rememberSchool(platform: Platform, deployment: string, claims: Record<string, unknown>): Promise<void> {
+  const service = claims[`${NRPS}/claim/namesroleservice`] as { context_memberships_url?: unknown } | undefined;
+  const name = text((claims[`${LTI}/tool_platform`] as Record<string, unknown> | undefined)?.name, 200) ?? "";
+  // La liste est relue dès l'arrivée : l'équipe voit qui vient d'entrer ou de partir.
+  must(await db.from("lti_schools").upsert({ platform_id: platform.id, deployment_id: deployment, name, members_url: text(service?.context_memberships_url) ?? null, synced_at: null }));
 }
 
 const activeLevels = async (): Promise<number[]> =>
@@ -212,7 +240,7 @@ async function keys(): Promise<Response> {
   });
 }
 
-async function accessTo(platform: Platform): Promise<string> {
+async function accessTo(platform: Platform, scope: string): Promise<string> {
   const { kid, private_jwk } = await signingKey();
   const assertion = await new SignJWT({})
     .setProtectedHeader({ alg: "RS256", kid, typ: "JWT" })
@@ -222,7 +250,7 @@ async function accessTo(platform: Platform): Promise<string> {
   const answer = await fetch(platform.token_url, {
     method: "POST", signal: AbortSignal.timeout(10_000),
     body: new URLSearchParams({
-      grant_type: "client_credentials", client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", client_assertion: assertion, scope: SCORE,
+      grant_type: "client_credentials", client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", client_assertion: assertion, scope,
     }),
   });
   if (!answer.ok) throw new Error(`accès refusé (${answer.status})`);
@@ -253,7 +281,7 @@ async function sendResults(userId: string): Promise<{ sent: number; failed: numb
         must(await db.from("lti_identities").select("subject").eq("user_id", userId).single()) as { subject: string },
         must(await db.from("lti_platforms").select("*").eq("id", link.platform_id).eq("is_active", true).single()) as Platform,
       ];
-      if (!accesses.has(platform.id)) accesses.set(platform.id, accessTo(platform));
+      if (!accesses.has(platform.id)) accesses.set(platform.id, accessTo(platform, SCORE));
       // L'adresse peut porter des paramètres : « /scores » va avant eux.
       const url = new URL(link.lineitem);
       url.pathname += "/scores";
@@ -280,6 +308,55 @@ async function sendResults(userId: string): Promise<{ sent: number; failed: numb
   return result;
 }
 
+// ---------------------------------------------------------------- Établissement
+
+type School = { name: string; members_url: string | null; synced_at: string | null };
+
+/** Lit la liste des apprenants chez la plateforme, page après page. */
+async function readMembers(platform: Platform, address: string): Promise<{ subject: string; name: string | null }[]> {
+  const headers = { Authorization: `Bearer ${await accessTo(platform, MEMBERS)}`, Accept: "application/vnd.ims.lti-nrps.v2.membershipcontainer+json" };
+  const found: { subject: string; name: string | null }[] = [];
+  let next: string | undefined = address;
+  for (let page = 0; next && page < 100; page++) {
+    // Une page suivante ne peut pas faire partir l'accès ailleurs.
+    if (new URL(next).origin !== new URL(address).origin) throw new Error("page suivante sur un autre site");
+    const answer: Response = await fetch(next, { headers, signal: AbortSignal.timeout(20_000), redirect: "error" });
+    if (!answer.ok) throw new Error(`liste refusée (${answer.status})`);
+    const { members } = (await answer.json()) as { members?: Record<string, unknown>[] };
+    for (const member of members ?? []) {
+      const subject = text(member.user_id, 255);
+      const learner = Array.isArray(member.roles) && member.roles.some((role) => typeof role === "string" && /(^|#)Learner$/.test(role));
+      if (subject && learner && (member.status ?? "Active") === "Active") found.push({ subject, name: text(member.name, 200) ?? null });
+    }
+    next = /<([^>]+)>\s*;\s*rel="?next"?/.exec(answer.headers.get("link") ?? "")?.[1];
+  }
+  return found;
+}
+
+/** Apprenants de l'établissement de la personne connectée, si sa plateforme lui donne le droit de les suivre. Jamais ceux d'un autre. */
+async function school(req: Request): Promise<Response> {
+  const { data: { user } } = await db.auth.getUser((req.headers.get("Authorization") ?? "").replace(/^Bearer /i, ""));
+  if (!user) return json({ error: "session" }, 401);
+  const who = must(
+    await db.from("lti_identities").select("deployment_id, platform:lti_platforms(*)").eq("user_id", user.id).gt("staff_until", new Date().toISOString()).maybeSingle(),
+  ) as unknown as { deployment_id: string; platform: Platform & { is_active: boolean } } | null;
+  if (!who?.platform.is_active) return json({ error: "acces" }, 403);
+  const key = { platform_id: who.platform.id, deployment_id: who.deployment_id };
+  const mine = must(await db.from("lti_schools").select("name, members_url, synced_at").match(key).single()) as School;
+  let complete = mine.members_url !== null;
+  if (mine.members_url && (!mine.synced_at || Date.parse(mine.synced_at) < Date.now() - 5 * 60_000)) {
+    try {
+      const members = await readMembers(who.platform, mine.members_url);
+      must(await db.rpc("lti_sync_members", { p_platform: key.platform_id, p_deployment: key.deployment_id, p_members: members }));
+    } catch (error) {
+      // La dernière liste connue vaut mieux qu'une page vide ; la page le dit.
+      console.error("LTI, liste non lue :", error instanceof Error ? error.message : error);
+      complete = false;
+    }
+  }
+  return json({ name: mine.name, complete, ...(must(await db.rpc("lti_school_progress", { p_platform: key.platform_id, p_deployment: key.deployment_id })) as Record<string, unknown>) });
+}
+
 async function results(req: Request): Promise<Response> {
   const { data: { user } } = await db.auth.getUser((req.headers.get("Authorization") ?? "").replace(/^Bearer /i, ""));
   return user ? json(await sendResults(user.id)) : json({ error: "session" }, 401);
@@ -288,7 +365,7 @@ async function results(req: Request): Promise<Response> {
 // ---------------------------------------------------------------- Aiguillage
 
 const ROUTES: Record<string, (req: Request) => Promise<Response>> = {
-  "POST start": start, "POST launch": launch, "POST session": session, "POST results": results, "GET keys": keys,
+  "POST start": start, "POST launch": launch, "POST session": session, "POST results": results, "POST school": school, "GET keys": keys,
 };
 
 Deno.serve(async (req) => {

@@ -13,6 +13,7 @@ import Auth from '@/pages/Auth';
 import AuthCallback from '@/pages/AuthCallback';
 import LtiLogin from '@/pages/LtiLogin';
 import LtiReturn from '@/pages/LtiReturn';
+import School from '@/pages/School';
 import SetPassword from '@/pages/SetPassword';
 import { ForcePasswordChange } from '@/pages/ForcePasswordChange';
 import Dashboard from '@/pages/Dashboard';
@@ -46,6 +47,7 @@ function App() {
                 <Route path="/auth/callback" element={<AuthCallback />} />
                 <Route path="/lti/connexion" element={<LtiLogin />} />
                 <Route path="/lti/retour" element={<LtiReturn />} />
+                <Route path="/etablissement" element={<School />} />
                 <Route path="/set-password" element={<SetPassword />} />
                 <Route path="/force-password-change" element={<ForcePasswordChange />} />
                 <Route path="/dashboard" element={<Dashboard />} />
