@@ -75,6 +75,11 @@ const Dashboard = () => {
             <span className="text-sm text-muted-foreground">
               Bonjour, {displayName}
             </span>
+            {user.app_metadata?.lti_staff && (
+              <Button variant="ghost" onClick={() => navigate('/etablissement')}>
+                Suivi des élèves
+              </Button>
+            )}
             {isAdmin && (
               <Button variant="ghost" onClick={() => navigate('/admin')} title="Administration">
                 Paramétrage
