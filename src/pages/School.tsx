@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-type Level = { level: number; progress: number; score: number | null; certified_at: string | null };
+type Level = { level: number; progress: number | null; score: number | null; certified_at: string | null };
 type Learner = { name: string; opened: boolean; last: string | null; levels: Level[] };
 type SchoolData = { name: string; complete: boolean; levels: { level: number; name: string }[]; learners: Learner[] };
 
@@ -134,7 +134,7 @@ const State = ({ progress, score, certified_at, label }: Level & { label: string
       <Badge>Certifié, {score} %</Badge>
       <div className="text-xs text-muted-foreground">le {day(certified_at)}</div>
     </div>
-  ) : progress === 0 ? (
+  ) : progress === null ? (
     <span className="text-muted-foreground">Pas commencé</span>
   ) : (
     <div className="flex items-center gap-2">
