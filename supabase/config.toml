@@ -17,3 +17,6 @@ verify_jwt = false
 
 [functions.add-learner]
 verify_jwt = false
+
+[functions.lti]
+verify_jwt = false
