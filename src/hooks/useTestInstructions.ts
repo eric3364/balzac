@@ -26,11 +26,11 @@ export const useTestInstructions = () => {
         setInstructions(instructionText);
       } else {
         // Valeur par défaut si aucune configuration n'est trouvée
-        setInstructions("Attention vos réponses doivent être écrites parfaitement en respectant la casse et la ponctuation éventuelle. Vous ne pouvez pas répondre réponse 1, 2 ou 3 ou bien A, B, C..!");
+        setInstructions("Répondez par la lettre du bon choix, ou écrivez sa réponse complète, sans faute.");
       }
     } catch (error) {
       console.error('Error loading test instructions:', error);
-      setInstructions("Attention vos réponses doivent être écrites parfaitement en respectant la casse et la ponctuation éventuelle. Vous ne pouvez pas répondre réponse 1, 2 ou 3 ou bien A, B, C..!");
+      setInstructions("Répondez par la lettre du bon choix, ou écrivez sa réponse complète, sans faute.");
     } finally {
       setLoading(false);
     }

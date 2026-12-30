@@ -1,3 +1,4 @@
+import { judge } from './judge.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 const corsHeaders = {
@@ -38,7 +39,7 @@ Deno.serve(async (req) => {
     // Get the question with its correct answer (server-side only)
     const { data: question, error: questionError } = await supabaseClient
       .from('questions')
-      .select('answer, explanation, rule')
+      .select('content, answer, explanation, rule')
       .eq('id', question_id)
       .single()
 
@@ -49,8 +50,7 @@ Deno.serve(async (req) => {
       )
     }
 
-    // Validate answer (case-insensitive, trimmed)
-    const isCorrect = user_answer.toLowerCase().trim() === question.answer.toLowerCase().trim()
+    const { isCorrect, expected } = judge(question.content, question.answer, user_answer)
 
     // Compte ouvert depuis une plateforme extérieure : la réponse vérifiée ici fait la note envoyée (docs/lti.md)
     if (user.app_metadata?.lti) {
@@ -65,7 +65,7 @@ Deno.serve(async (req) => {
     return new Response(
       JSON.stringify({
         is_correct: isCorrect,
-        correct_answer: !isCorrect ? question.answer : null,
+        correct_answer: !isCorrect ? expected : null,
         explanation: !isCorrect ? question.explanation : null,
         rule: !isCorrect ? question.rule : null
       }),
